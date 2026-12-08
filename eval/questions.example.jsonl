@@ -1,0 +1,7 @@
+{"id": "t01", "modality": "text", "question": "What definition of overfitting does the lecturer give on the slides?", "answer": "A model that fits training noise and generalises poorly to unseen data", "sources": ["lecture3.pdf#p4"]}
+{"id": "tb01", "modality": "table", "question": "In the results table, what is the validation accuracy of ResNet-50?", "answer": "76.1%", "sources": ["lecture3.pdf#p12"]}
+{"id": "c01", "modality": "chart", "question": "In the learning-curve chart, at which epoch does validation loss stop decreasing?", "answer": "Around epoch 15", "sources": ["lecture3.pdf#p14"]}
+{"id": "i01", "modality": "image", "question": "What equation is written in the top-left of the whiteboard photo?", "answer": "L = -sum y log(p)", "sources": ["whiteboard_01.jpg"]}
+{"id": "i02", "modality": "image", "question": "Which slide is this diagram from?", "image": "eval/assets/diagram_crop.png", "answer": "Slide 9, the backpropagation diagram", "sources": ["lecture3.pdf#p9"]}
+{"id": "a01", "modality": "audio", "question": "What did the lecturer say the exam would focus on?", "answer": "Regularisation and the bias-variance trade-off", "sources": ["lecture3_recording.mp4"]}
+{"id": "a02", "modality": "audio", "audio_question": "eval/assets/spoken_q_a02.wav", "answer": "Dropout rate of 0.5", "sources": ["lecture3_recording.mp4"]}

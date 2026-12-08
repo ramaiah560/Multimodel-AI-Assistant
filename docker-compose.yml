@@ -1,0 +1,49 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: mm, POSTGRES_PASSWORD: mm, POSTGRES_DB: mm }
+    volumes: [pg:/var/lib/postgresql/data]
+    ports: ["${PG_PORT:-5434}:5432"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U mm"], interval: 5s, retries: 10 }
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment: { MINIO_ROOT_USER: minioadmin, MINIO_ROOT_PASSWORD: minioadmin }
+    volumes: [minio:/data]
+    ports: ["9000:9000", "9001:9001"]
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    volumes: [qdrant:/qdrant/storage]
+    ports: ["6333:6333"]
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+
+  api:
+    build: .
+    env_file: .env
+    environment: &svc_env
+      DATABASE_URL: postgresql+psycopg://mm:mm@postgres:5432/mm
+      REDIS_URL: redis://redis:6379/0
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_ENDPOINT: http://localhost:9000
+      QDRANT_URL: http://qdrant:6333
+    ports: ["${API_PORT:-8004}:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio: { condition: service_started }
+      qdrant: { condition: service_started }
+      redis: { condition: service_started }
+
+  worker:
+    build: .
+    env_file: .env
+    environment: *svc_env
+    command: rq worker ingest --url redis://redis:6379/0
+    depends_on: [api]
+    deploy: { replicas: 2 }
+
+volumes: { pg: {}, minio: {}, qdrant: {} }

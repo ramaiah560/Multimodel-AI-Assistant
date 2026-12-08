@@ -1,0 +1,40 @@
+[project]
+name = "multimodal-assistant"
+version = "0.1.0"
+description = "One assistant over text, images, PDFs (tables/charts) and voice, answering by text or voice with citations."
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "python-multipart>=0.0.9",
+  "pydantic>=2.7",
+  "pydantic-settings>=2.3",
+  "sqlalchemy>=2.0.30",
+  "psycopg[binary]>=3.1",
+  "boto3>=1.34",
+  "qdrant-client>=1.12",
+  "redis>=5.0",
+  "rq>=1.16",
+  "numpy>=1.26",
+  "pillow>=10.3",
+  "sentence-transformers>=3.0",
+  "faster-whisper>=1.0.3",
+  "docling>=2.15",
+  "openai>=1.50",
+  "anthropic>=0.40",
+  "google-genai>=3.5.0",
+  "edge-tts>=6.1",
+  "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "websockets>=12", "ruff>=0.5"]
+
+[tool.setuptools.packages.find]
+include = ["app*", "eval*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
