@@ -295,3 +295,56 @@ def test_llm_token_and_latency_tracking(env, monkeypatch):
     resp = env.get("/v1/metrics", headers=env.users["alice"])
     assert resp.status_code == 200 and resp.json()["calls"] == 2
     assert env.get("/v1/metrics").status_code == 401
+
+
+def test_prod_compose_forwarded_allow_ips_and_proxy_ip_isolation():
+    from pathlib import Path
+
+    import yaml
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    class _ComposeLoader(yaml.SafeLoader):
+        pass
+
+    _ComposeLoader.add_constructor("!reset", lambda loader, node: loader.construct_sequence(node))
+
+    root = Path(__file__).resolve().parent.parent
+    prod = yaml.load((root / "docker-compose.prod.yml").read_text(encoding="utf-8"), Loader=_ComposeLoader)
+    dev = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
+
+    # api port must stay unpublished in prod so external clients cannot spoof X-Forwarded-For
+    api_prod = prod["services"]["api"]
+    assert api_prod["ports"] == []
+    for svc in ("postgres", "minio", "qdrant", "redis"):
+        assert "ports" not in dev["services"][svc]
+        assert "ports" not in prod["services"].get(svc, {})
+
+    raw_expr = api_prod["environment"]["FORWARDED_ALLOW_IPS"]
+    assert raw_expr.startswith("${FORWARDED_ALLOW_IPS:-") and raw_expr.endswith("}")
+    default_trusted = raw_expr.removeprefix("${FORWARDED_ALLOW_IPS:-").removesuffix("}")
+    assert default_trusted and default_trusted != "*"
+
+    seen_clients: list[str] = []
+
+    async def _inner(scope, receive, send):
+        seen_clients.append(scope["client"][0])
+
+    mw = ProxyHeadersMiddleware(_inner, trusted_hosts=default_trusted)
+
+    async def _call(peer_ip: str, xff: str):
+        scope = {
+            "type": "http",
+            "client": (peer_ip, 54321),
+            "scheme": "http",
+            "headers": [(b"x-forwarded-for", xff.encode("latin-1")), (b"x-forwarded-proto", b"https")],
+        }
+        await mw(scope, None, None)
+
+    async def _run():
+        await _call("172.18.0.5", "203.0.113.10")             # Caddy forwarding real user A
+        await _call("172.18.0.5", "203.0.113.11")             # Caddy forwarding real user B
+        await _call("172.18.0.5", "1.2.3.4, 203.0.113.10")    # Spoofed leftmost XFF ignored
+        await _call("198.51.100.7", "203.0.113.99")           # Untrusted peer cannot spoof
+
+    asyncio.run(_run())
+    assert seen_clients == ["203.0.113.10", "203.0.113.11", "203.0.113.10", "198.51.100.7"]

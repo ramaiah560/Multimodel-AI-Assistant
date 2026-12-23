@@ -157,6 +157,26 @@ def test_login_rate_limiting(client):
     assert blocked.status_code == 429 and int(blocked.headers["retry-after"]) >= 1
 
 
+def test_sliding_window_limiter_check_and_record_retry_after(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(auth.time, "monotonic", lambda: clock[0])
+    limiter = auth.SlidingWindowLimiter()
+
+    assert limiter.check_and_record("ip:1", max_hits=2, window_s=60) == 0
+    clock[0] = 1020.0
+    assert limiter.check_and_record("ip:1", max_hits=2, window_s=60) == 0
+
+    # At t=1025, oldest hit was at t=1000 (25s ago), so Retry-After must be 35s (not 1s).
+    clock[0] = 1025.0
+    wait = limiter.check_and_record("ip:1", max_hits=2, window_s=60)
+    assert wait == 35
+    assert limiter.retry_after("ip:1", max_hits=2, window_s=60) == 35
+
+    # Once the 60s window expires at t=1060, the request is allowed again.
+    clock[0] = 1060.0
+    assert limiter.check_and_record("ip:1", max_hits=2, window_s=60) == 0
+
+
 def test_agent_token_never_authenticates_rest_or_approvals(client):
     alice = _register(client, "alice", PW_A)
     with session_scope() as db:

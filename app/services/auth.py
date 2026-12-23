@@ -218,7 +218,7 @@ class SlidingWindowLimiter:
             dq = self._hits[key]
             self._prune(dq, now - window_s)
             if len(dq) >= max_hits:
-                return max(1, math.ceil(window_s - (dq[0])))
+                return max(1, math.ceil(window_s - (now - dq[0])))
             dq.append(now)
             return 0
 

@@ -28,6 +28,9 @@ services:
       S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in environment}
       PUBLIC_BASE_URL: https://${DOMAIN:?Set DOMAIN in environment}
       COOKIE_SECURE: "true"
+      # Trust Caddy on private Docker networks so uvicorn extracts real client IPs from
+      # X-Forwarded-For (keeping api ports unpublished stops external clients spoofing it).
+      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
     restart: unless-stopped
 
   worker:
