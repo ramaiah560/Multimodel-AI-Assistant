@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from functools import lru_cache
 
 from app.config import Settings, get_settings
+from app.core.observability import record_llm_usage
 from app.llm.base import LLM, ImagePart, Part, TextPart
 
 log = logging.getLogger(__name__)
@@ -26,9 +27,10 @@ def _is_retryable(exc: Exception) -> bool:
 
 
 class OpenAIChat(LLM):
-    def __init__(self, model: str, api_key: str | None, base_url: str | None = None):
+    def __init__(self, model: str, api_key: str | None, base_url: str | None = None, provider: str = "openai"):
         from openai import OpenAI
         self.model = model
+        self.provider = provider
         self.client = OpenAI(api_key=api_key or "not-needed", base_url=base_url)
 
     @staticmethod
@@ -47,29 +49,66 @@ class OpenAIChat(LLM):
                 {"role": "user", "content": self._content(parts)}]
 
     def complete(self, system, parts, max_tokens=1024, temperature=0.2) -> str:
+        t0 = time.perf_counter()
         last_exc: Exception | None = None
         for attempt in range(3):
             try:
                 r = self.client.chat.completions.create(
                     model=self.model, messages=self._messages(system, parts),
                     max_tokens=max_tokens, temperature=temperature)
+                usage = getattr(r, "usage", None)
+                record_llm_usage(
+                    self.provider, self.model, "complete", (time.perf_counter() - t0) * 1000,
+                    input_tokens=getattr(usage, "prompt_tokens", None),
+                    output_tokens=getattr(usage, "completion_tokens", None),
+                )
                 return r.choices[0].message.content or ""
             except Exception as exc:
                 last_exc = exc
                 if attempt < 2 and _is_retryable(exc):
                     time.sleep(0.8 * (attempt + 1))
                     continue
+                record_llm_usage(
+                    self.provider, self.model, "complete", (time.perf_counter() - t0) * 1000,
+                    ok=False, error_type=type(exc).__name__,
+                )
                 raise
         assert last_exc is not None
         raise last_exc
 
     def stream(self, system, parts, max_tokens=1024, temperature=0.2) -> Iterator[str]:
-        stream = self.client.chat.completions.create(
-            model=self.model, messages=self._messages(system, parts),
-            max_tokens=max_tokens, temperature=temperature, stream=True)
-        for chunk in stream:
-            if chunk.choices and (delta := chunk.choices[0].delta.content):
-                yield delta
+        t0 = time.perf_counter()
+        in_tok = out_tok = None
+        ok = True
+        err_type = None
+        try:
+            try:
+                stream = self.client.chat.completions.create(
+                    model=self.model, messages=self._messages(system, parts),
+                    max_tokens=max_tokens, temperature=temperature, stream=True,
+                    stream_options={"include_usage": True})
+            except Exception as exc:
+                if "stream_options" not in str(exc).lower():
+                    raise
+                stream = self.client.chat.completions.create(
+                    model=self.model, messages=self._messages(system, parts),
+                    max_tokens=max_tokens, temperature=temperature, stream=True)
+            for chunk in stream:
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    in_tok = getattr(usage, "prompt_tokens", in_tok)
+                    out_tok = getattr(usage, "completion_tokens", out_tok)
+                if chunk.choices and (delta := chunk.choices[0].delta.content):
+                    yield delta
+        except Exception as exc:
+            ok = False
+            err_type = type(exc).__name__
+            raise
+        finally:
+            record_llm_usage(
+                self.provider, self.model, "stream", (time.perf_counter() - t0) * 1000,
+                input_tokens=in_tok, output_tokens=out_tok, ok=ok, error_type=err_type,
+            )
 
 
 class AnthropicChat(LLM):
@@ -90,16 +129,44 @@ class AnthropicChat(LLM):
         return out
 
     def complete(self, system, parts, max_tokens=1024, temperature=0.2) -> str:
-        r = self.client.messages.create(model=self.model, max_tokens=max_tokens, temperature=temperature,
-                                        system=system,
-                                        messages=[{"role": "user", "content": self._content(parts)}])
-        return "".join(b.text for b in r.content if b.type == "text")
+        t0 = time.perf_counter()
+        try:
+            r = self.client.messages.create(model=self.model, max_tokens=max_tokens, temperature=temperature,
+                                            system=system,
+                                            messages=[{"role": "user", "content": self._content(parts)}])
+            usage = getattr(r, "usage", None)
+            record_llm_usage(
+                "anthropic", self.model, "complete", (time.perf_counter() - t0) * 1000,
+                input_tokens=getattr(usage, "input_tokens", None),
+                output_tokens=getattr(usage, "output_tokens", None),
+            )
+            return "".join(b.text for b in r.content if b.type == "text")
+        except Exception as exc:
+            record_llm_usage("anthropic", self.model, "complete", (time.perf_counter() - t0) * 1000,
+                             ok=False, error_type=type(exc).__name__)
+            raise
 
     def stream(self, system, parts, max_tokens=1024, temperature=0.2) -> Iterator[str]:
-        with self.client.messages.stream(model=self.model, max_tokens=max_tokens, temperature=temperature,
-                                         system=system,
-                                         messages=[{"role": "user", "content": self._content(parts)}]) as s:
-            yield from s.text_stream
+        t0 = time.perf_counter()
+        in_tok = out_tok = None
+        ok = True
+        err_type = None
+        try:
+            with self.client.messages.stream(model=self.model, max_tokens=max_tokens, temperature=temperature,
+                                             system=system,
+                                             messages=[{"role": "user", "content": self._content(parts)}]) as s:
+                yield from s.text_stream
+                final = s.get_final_message()
+                usage = getattr(final, "usage", None)
+                in_tok = getattr(usage, "input_tokens", None)
+                out_tok = getattr(usage, "output_tokens", None)
+        except Exception as exc:
+            ok = False
+            err_type = type(exc).__name__
+            raise
+        finally:
+            record_llm_usage("anthropic", self.model, "stream", (time.perf_counter() - t0) * 1000,
+                             input_tokens=in_tok, output_tokens=out_tok, ok=ok, error_type=err_type)
 
 
 class GeminiChat(LLM):
@@ -121,29 +188,57 @@ class GeminiChat(LLM):
         return out
 
     def complete(self, system, parts, max_tokens=1024, temperature=0.2) -> str:
-        r = self.client.interactions.create(
-            model=self.model,
-            system_instruction=system,
-            input=self._input(parts),
-            generation_config={"max_output_tokens": max_tokens},
-            store=False,
-        )
-        return r.output_text or ""
+        t0 = time.perf_counter()
+        try:
+            r = self.client.interactions.create(
+                model=self.model,
+                system_instruction=system,
+                input=self._input(parts),
+                generation_config={"max_output_tokens": max_tokens},
+                store=False,
+            )
+            usage = getattr(r, "usage", None) or getattr(r, "usage_metadata", None)
+            record_llm_usage(
+                "gemini", self.model, "complete", (time.perf_counter() - t0) * 1000,
+                input_tokens=getattr(usage, "input_tokens", None) or getattr(usage, "prompt_token_count", None),
+                output_tokens=getattr(usage, "output_tokens", None) or getattr(usage, "candidates_token_count", None),
+            )
+            return r.output_text or ""
+        except Exception as exc:
+            record_llm_usage("gemini", self.model, "complete", (time.perf_counter() - t0) * 1000,
+                             ok=False, error_type=type(exc).__name__)
+            raise
 
     def stream(self, system, parts, max_tokens=1024, temperature=0.2) -> Iterator[str]:
-        s = self.client.interactions.create(
-            model=self.model,
-            system_instruction=system,
-            input=self._input(parts),
-            generation_config={"max_output_tokens": max_tokens},
-            stream=True,
-            store=False,
-        )
-        for event in s:
-            if getattr(event, "event_type", None) == "step.delta":
-                delta = getattr(event, "delta", None)
-                if getattr(delta, "type", None) == "text" and getattr(delta, "text", None):
-                    yield delta.text
+        t0 = time.perf_counter()
+        in_tok = out_tok = None
+        ok = True
+        err_type = None
+        try:
+            s = self.client.interactions.create(
+                model=self.model,
+                system_instruction=system,
+                input=self._input(parts),
+                generation_config={"max_output_tokens": max_tokens},
+                stream=True,
+                store=False,
+            )
+            for event in s:
+                usage = getattr(event, "usage", None) or getattr(event, "usage_metadata", None)
+                if usage is not None:
+                    in_tok = getattr(usage, "input_tokens", None) or getattr(usage, "prompt_token_count", in_tok)
+                    out_tok = getattr(usage, "output_tokens", None) or getattr(usage, "candidates_token_count", out_tok)
+                if getattr(event, "event_type", None) == "step.delta":
+                    delta = getattr(event, "delta", None)
+                    if getattr(delta, "type", None) == "text" and getattr(delta, "text", None):
+                        yield delta.text
+        except Exception as exc:
+            ok = False
+            err_type = type(exc).__name__
+            raise
+        finally:
+            record_llm_usage("gemini", self.model, "stream", (time.perf_counter() - t0) * 1000,
+                             input_tokens=in_tok, output_tokens=out_tok, ok=ok, error_type=err_type)
 
 
 class FallbackLLM(LLM):
@@ -190,15 +285,15 @@ def _has_credentials(provider: str, s: Settings) -> bool:
 def _build(provider: str, model: str, s: Settings | None = None) -> LLM:
     s = s or get_settings()
     if provider == "groq":
-        return OpenAIChat(model, s.groq_api_key, s.groq_base_url)
+        return OpenAIChat(model, s.groq_api_key, s.groq_base_url, provider="groq")
     if provider in ("gemini", "google_genai", "google"):
         return GeminiChat(model, s.resolved_gemini_key)
     if provider == "anthropic":
         return AnthropicChat(model, s.anthropic_api_key)
     if provider == "openai":
-        return OpenAIChat(model, s.openai_api_key)
+        return OpenAIChat(model, s.openai_api_key, provider="openai")
     if provider == "openai_compatible":
-        return OpenAIChat(model, s.openai_api_key, s.openai_base_url)
+        return OpenAIChat(model, s.openai_api_key, s.openai_base_url, provider="openai_compatible")
     raise ValueError(f"unknown LLM provider: {provider}")
 
 

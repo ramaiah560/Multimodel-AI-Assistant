@@ -73,6 +73,33 @@ def probe_duration_s(path: str | Path) -> float:
     return 0.0
 
 
+def _read_wav_16k_mono_f32(path: str | Path) -> np.ndarray | None:
+    """Read a 16 kHz mono 16-bit PCM WAV directly, bypassing PyAV/faster-whisper decode_audio."""
+    try:
+        with wave.open(str(path), "rb") as w:
+            if w.getnchannels() != 1 or w.getsampwidth() != 2 or w.getframerate() != 16000:
+                return None
+            raw = w.readframes(w.getnframes())
+    except (wave.Error, EOFError):
+        return None
+    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def _load_audio_f32(path: str | Path) -> np.ndarray:
+    """Load any audio file as 16 kHz mono float32 without hitting faster-whisper's av.open call."""
+    if str(path).lower().endswith(".wav"):
+        audio = _read_wav_16k_mono_f32(path)
+        if audio is not None:
+            return audio
+    with tempfile.TemporaryDirectory() as tmp:
+        wav = os.path.join(tmp, "audio.wav")
+        to_wav_16k_mono(path, wav)
+        audio = _read_wav_16k_mono_f32(wav)
+        if audio is None:
+            raise ValueError(f"failed to read normalized 16 kHz mono WAV for {path}")
+        return audio
+
+
 class WhisperSTT:
     def __init__(self, model_size: str):
         from faster_whisper import WhisperModel
@@ -80,7 +107,10 @@ class WhisperSTT:
         self.model = WhisperModel(model_size, device=s.whisper_device, compute_type=s.whisper_compute_type)
 
     def transcribe_file(self, path: str | Path, language: str | None = None) -> tuple[list[Segment], dict]:
-        segments, info = self.model.transcribe(str(path), language=language, beam_size=5,
+        # Pass float32 PCM directly: faster-whisper 1.2.1 calls av.open(..., metadata_errors="ignore"),
+        # which raises TypeError on PyAV 19+.
+        audio = _load_audio_f32(path)
+        segments, info = self.model.transcribe(audio, language=language, beam_size=5,
                                                vad_filter=True, condition_on_previous_text=False)
         segs = [Segment(s.start, s.end, s.text.strip()) for s in segments]  # generator -> runs here
         return segs, {"language": info.language, "duration_s": info.duration}

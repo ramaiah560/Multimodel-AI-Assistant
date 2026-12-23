@@ -60,7 +60,8 @@ class QueryPipeline:
                 parts += [TextPart(image_label(i, h)), ImagePart(data, mime)]
             if q.image_bytes:
                 data, mime = images.prepare_for_llm(q.image_bytes)
-                parts += [TextPart("Image attached by the user with this question:"), ImagePart(data, mime)]
+                parts += [TextPart("Image attached directly by the user with this question (no [I#] label; do not cite with [I#]):"),
+                          ImagePart(data, mime)]
             style = "\n(The answer will be read aloud.)" if self.voice_mode else ""
             parts.append(TextPart(f"QUESTION: {question}{style}"))
         return Prepared(question, r, parts, timer)

@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "hitl-mcp-a2a"]
+  pull_request:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Lint with ruff
+        run: ruff check .
+
+      - name: Run pytest
+        env:
+          DATABASE_URL: sqlite:///:memory:
+          S3_ENDPOINT: local
+          QDRANT_URL: ":memory:"
+          INGEST_INLINE: "true"
+        run: pytest -v

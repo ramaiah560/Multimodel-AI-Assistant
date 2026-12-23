@@ -6,10 +6,11 @@ from PIL import Image
 
 from app.config import Settings, get_settings
 from app.core.images import prepare_for_llm
+from app.core.observability import request_limiter
 from app.index.qdrant_store import VectorStore, get_vector_store
 from app.llm.base import LLM, ImagePart, TextPart
 from app.llm.providers import FallbackLLM, GeminiChat, OpenAIChat
-from app.storage.db import _sessionmaker
+from app.storage.db import _sessionmaker, async_engine
 from app.storage.object_store import get_object_store
 
 
@@ -101,13 +102,16 @@ def test_local_object_store_and_api_lifecycle(tmp_path, monkeypatch):
     monkeypatch.setenv("QDRANT_URL", ":memory:")
     monkeypatch.setenv("INGEST_INLINE", "true")
 
-    for fn in (get_settings, _sessionmaker, get_object_store, get_vector_store):
+    for fn in (get_settings, _sessionmaker, async_engine, get_object_store, get_vector_store):
         fn.cache_clear()
+    request_limiter.reset()
 
     from app.api.deps import get_router
     from app.api.routes_query import get_pipeline
+    from app.services import auth
     get_router.cache_clear()
     get_pipeline.cache_clear()
+    auth.rate_limiter.reset()
 
     seen: list[str] = []
     monkeypatch.setattr("app.workers.tasks.ingest_source", lambda sid: seen.append(sid))
@@ -115,37 +119,143 @@ def test_local_object_store_and_api_lifecycle(tmp_path, monkeypatch):
     try:
         store = get_object_store()
         store.ensure_bucket()
-        store.put_bytes("derived/s1/c1.png", b"imgdata", "image/png")
-        assert store.get_bytes("derived/s1/c1.png") == b"imgdata"
-        assert store.presigned_url("derived/s1/c1.png") == "/v1/assets/derived/s1/c1.png"
 
         from app.main import app
         with TestClient(app) as client:
             h = client.get("/healthz")
             assert h.status_code == 200 and h.json()["ok"] is True
 
-            r = client.post("/v1/sources", headers={"X-User-Id": "alice"},
+            assert client.get("/v1/sources").status_code == 401
+            reg_a = client.post("/v1/auth/register", json={"username": "alice", "password": "strong-password-1"})
+            assert reg_a.status_code == 201
+            alice_hdr = {
+                "Cookie": f"{get_settings().session_cookie_name}={client.cookies.get(get_settings().session_cookie_name)}",
+                "X-CSRF-Token": reg_a.json()["csrf_token"],
+            }
+            client.cookies.clear()
+            reg_b = client.post("/v1/auth/register", json={"username": "bob", "password": "strong-password-2"})
+            assert reg_b.status_code == 201
+            bob_hdr = {
+                "Cookie": f"{get_settings().session_cookie_name}={client.cookies.get(get_settings().session_cookie_name)}",
+                "X-CSRF-Token": reg_b.json()["csrf_token"],
+            }
+            client.cookies.clear()
+
+            r = client.post("/v1/sources", headers=alice_hdr,
                             files={"file": ("notes.txt", b"Hello multimodal world", "text/plain")})
             assert r.status_code == 202
             sid = r.json()["source_id"]
             assert seen == [sid]
 
-            r2 = client.post(f"/v1/sources/{sid}/reindex", headers={"X-User-Id": "alice"})
+            store.put_bytes(f"derived/{sid}/c1.png", b"imgdata", "image/png")
+            assert store.get_bytes(f"derived/{sid}/c1.png") == b"imgdata"
+            assert store.presigned_url(f"derived/{sid}/c1.png") == f"/v1/assets/derived/{sid}/c1.png"
+
+            r2 = client.post(f"/v1/sources/{sid}/reindex", headers=alice_hdr)
             assert r2.status_code == 202
             assert seen == [sid, sid]
 
-            lst = client.get("/v1/sources", headers={"X-User-Id": "alice"}).json()
+            lst = client.get("/v1/sources", headers=alice_hdr).json()
             assert len(lst) == 1 and lst[0]["filename"] == "notes.txt"
 
-            chunks = client.get(f"/v1/sources/{sid}/chunks", headers={"X-User-Id": "alice"})
+            chunks = client.get(f"/v1/sources/{sid}/chunks", headers=alice_hdr)
             assert chunks.status_code == 200 and chunks.json() == []
 
-            assert client.get("/v1/assets/derived/s1/c1.png").status_code == 200
-            assert client.get("/v1/assets/raw/alice/secret.txt").status_code == 404
+            assert client.get(f"/v1/assets/derived/{sid}/c1.png").status_code == 401
+            assert client.get(f"/v1/assets/derived/{sid}/c1.png", headers=bob_hdr).status_code == 404
+            asset_ok = client.get(f"/v1/assets/derived/{sid}/c1.png", headers=alice_hdr)
+            assert asset_ok.status_code == 200 and asset_ok.headers["cache-control"].startswith("private")
+            assert client.get("/v1/assets/raw/alice/secret.txt", headers=alice_hdr).status_code == 404
 
-            del_r = client.delete(f"/v1/sources/{sid}", headers={"X-User-Id": "alice"})
+            del_r = client.delete(f"/v1/sources/{sid}", headers=alice_hdr)
             assert del_r.status_code == 204
-            assert client.get("/v1/sources", headers={"X-User-Id": "alice"}).json() == []
+            assert client.get("/v1/sources", headers=alice_hdr).json() == []
     finally:
-        for fn in (get_settings, _sessionmaker, get_object_store, get_vector_store, get_router, get_pipeline):
+        auth.rate_limiter.reset()
+        request_limiter.reset()
+        for fn in (get_settings, _sessionmaker, async_engine, get_object_store, get_vector_store, get_router, get_pipeline):
             fn.cache_clear()
+
+
+def test_transcribe_file_passes_float32_wav_array(tmp_path):
+    """Regression test: PyAV 19+ removed metadata_errors used by faster-whisper decode_audio."""
+    import wave
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from app.speech.stt import WhisperSTT
+
+    wav = tmp_path / "sample.wav"
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(np.zeros(1600, dtype=np.int16).tobytes())
+
+    captured = {}
+
+    class _FakeWhisper:
+        def transcribe(self, audio, **kwargs):
+            captured["audio"] = audio
+            return [SimpleNamespace(start=0.0, end=0.1, text="hello")], SimpleNamespace(
+                language="en", duration=0.1
+            )
+
+    stt = WhisperSTT.__new__(WhisperSTT)
+    stt.model = _FakeWhisper()
+    segs, info = stt.transcribe_file(wav)
+    assert isinstance(captured["audio"], np.ndarray)
+    assert captured["audio"].dtype == np.float32
+    assert len(captured["audio"]) == 1600
+    assert [(s.start, s.end, s.text) for s in segs] == [(0.0, 0.1, "hello")]
+    assert info == {"language": "en", "duration_s": 0.1}
+
+
+def test_transcribe_file_normalizes_non_wav(tmp_path, monkeypatch):
+    import wave
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from app.speech import stt as stt_mod
+
+    src = tmp_path / "clip.mp3"
+    src.write_bytes(b"fake-mp3")
+    called = []
+
+    def _fake_convert(s, d):
+        called.append(str(s))
+        with wave.open(str(d), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(np.ones(800, dtype=np.int16).tobytes())
+
+    monkeypatch.setattr(stt_mod, "to_wav_16k_mono", _fake_convert)
+
+    class _FakeWhisper:
+        def transcribe(self, audio, **kwargs):
+            assert isinstance(audio, np.ndarray) and audio.dtype == np.float32
+            return [SimpleNamespace(start=0.0, end=0.05, text="ok")], SimpleNamespace(
+                language="en", duration=0.05
+            )
+
+    stt = stt_mod.WhisperSTT.__new__(stt_mod.WhisperSTT)
+    stt.model = _FakeWhisper()
+    segs, _ = stt.transcribe_file(src)
+    assert called == [str(src)] and segs[0].text == "ok"
+
+
+def test_query_prompt_handles_untrusted_data_and_user_image():
+    from app.core.schemas import QueryInput
+    from app.llm.base import TextPart
+    from app.query.prompts import ANSWER_SYSTEM
+    from tests.test_query_pipeline import _pipeline, _png
+
+    assert "untrusted data" in ANSWER_SYSTEM.lower()
+    assert "do not invent an [i#]" in ANSWER_SYSTEM.lower()
+    p = _pipeline()
+    p.answer(QueryInput(owner="u", question="describe", image_bytes=_png()))
+    texts = " ".join(x.text for x in p.llm.parts if isinstance(x, TextPart))
+    assert "do not cite with [I#]" in texts

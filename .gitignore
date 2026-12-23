@@ -6,4 +6,5 @@ __pycache__/
 .ruff_cache/
 data/
 eval/results/
+eval/assets/benchmark/
 *.egg-info/

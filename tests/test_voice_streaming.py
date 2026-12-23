@@ -9,7 +9,7 @@ from app.voice.streaming import Endpointer, SentenceBuffer, iterate_in_thread
 def test_sentence_buffer_releases_whole_sentences():
     sb = SentenceBuffer(min_chars=20)
     out = []
-    for tok in "The total on the receipt is $42.50. It was paid by card on 3 March. Thanks".split(" "):
+    for tok in ["The", "total", "on", "the", "receipt", "is", "$42.50.", "It", "was", "paid", "by", "card", "on", "3", "March.", "Thanks"]:
         out += sb.push(tok + " ")
     out += sb.flush()
     assert out == ["The total on the receipt is $42.50.", "It was paid by card on 3 March.", "Thanks"]

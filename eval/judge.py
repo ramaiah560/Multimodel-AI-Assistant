@@ -22,7 +22,7 @@ def grade(question: str, reference: str, answer: str, llm=None) -> dict:
     from app.llm.base import TextPart
     raw = llm.complete(JUDGE_SYSTEM, [TextPart(
         f"QUESTION: {question}\nREFERENCE: {reference}\nANSWER: {answer}")], max_tokens=200, temperature=0)
-    m = re.search(r"\{.*\}", raw, re.S)
+    m = re.search(r"\{.*\}", raw, re.DOTALL)
     try:
         verdict = json.loads(m.group(0)) if m else {}
     except json.JSONDecodeError:

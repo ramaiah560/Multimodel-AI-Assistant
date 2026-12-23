@@ -11,8 +11,8 @@ from app.api.deps import current_owner, get_router
 from app.config import get_settings
 from app.core.router import RejectedInput
 from app.core.schemas import ChunkKind, ChunkOut, IngestResponse, Modality, SourceOut, SourceStatus
-from app.index.qdrant_store import get_vector_store
-from app.storage.db import Chunk, Source, session_scope
+from app.services import sources as source_service
+from app.storage.db import Chunk, Conversation, Source, session_scope
 from app.storage.object_store import get_object_store
 from app.workers.queue import enqueue_ingest
 
@@ -70,12 +70,7 @@ def upload(file: UploadFile, background: BackgroundTasks, owner: str = Depends(c
 
 @router.get("", response_model=list[SourceOut])
 def list_sources(owner: str = Depends(current_owner)):
-    with session_scope() as db:
-        rows = db.execute(
-            select(Source, func.count(Chunk.id)).outerjoin(Chunk).where(Source.owner == owner)
-            .group_by(Source.id).order_by(Source.created_at.desc())).all()
-        return [SourceOut(id=s.id, filename=s.filename, modality=Modality(s.modality),
-                          status=SourceStatus(s.status), error=s.error, chunk_count=n) for s, n in rows]
+    return source_service.list_sources(owner)
 
 
 @router.get("/{source_id}", response_model=SourceOut)
@@ -129,26 +124,40 @@ def reindex(source_id: uuid.UUID, background: BackgroundTasks, owner: str = Depe
 
 @router.delete("/{source_id}", status_code=204)
 def delete_source(source_id: uuid.UUID, owner: str = Depends(current_owner)):
-    with session_scope() as db:
-        s = db.get(Source, source_id)
-        if not s or s.owner != owner:
-            raise HTTPException(404)
-        get_vector_store().delete_source(str(source_id))
-        get_object_store().delete_prefix(f"derived/{source_id}/")
-        still_used = db.scalar(select(func.count(Source.id)).where(Source.object_key == s.object_key)) > 1
-        if not still_used:
-            get_object_store().delete_object(s.object_key)
-        db.delete(s)
+    try:
+        source_service.delete_source(owner, source_id)
+    except LookupError as e:
+        raise HTTPException(404) from e
 
 
 @assets_router.get("/assets/{key:path}")
-def get_derived_asset(key: str):
+def get_derived_asset(key: str, owner: str = Depends(current_owner)):
     clean = key.lstrip("/")
-    if not clean.startswith("derived/") or ".." in clean or not clean.endswith((".png", ".jpg", ".jpeg")):
+    if (
+        not clean.startswith("derived/")
+        or ".." in clean
+        or "\\" in clean
+        or not clean.endswith((".png", ".jpg", ".jpeg"))
+    ):
         raise HTTPException(404)
+    parts = clean.split("/")
+    try:
+        with session_scope() as db:
+            if len(parts) >= 4 and parts[1] == "chat":
+                conv = db.get(Conversation, uuid.UUID(parts[2]))
+                if not conv or conv.owner != owner:
+                    raise HTTPException(404)
+            elif len(parts) >= 3:
+                src = db.get(Source, uuid.UUID(parts[1]))
+                if not src or src.owner != owner:
+                    raise HTTPException(404)
+            else:
+                raise HTTPException(404)
+    except ValueError as e:
+        raise HTTPException(404) from e
     try:
         data = get_object_store().get_bytes(clean)
     except Exception as e:
         raise HTTPException(404) from e
     media_type = "image/png" if clean.endswith(".png") else "image/jpeg"
-    return Response(content=data, media_type=media_type, headers={"Cache-Control": "public, max-age=3600"})
+    return Response(content=data, media_type=media_type, headers={"Cache-Control": "private, max-age=3600"})

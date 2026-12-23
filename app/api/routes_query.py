@@ -7,7 +7,7 @@ from functools import lru_cache
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, WebSocket
 from fastapi.responses import StreamingResponse
 
-from app.api.deps import current_owner
+from app.api.deps import current_owner, require_ws_session
 from app.core.schemas import QueryInput, QueryResponse
 from app.query.pipeline import QueryPipeline
 from app.voice.session import VoiceSession
@@ -59,6 +59,9 @@ def query_stream(question: str | None = Form(None), audio: UploadFile | None = F
 
 
 @router.websocket("/voice")
-async def voice(ws: WebSocket, user: str = "demo"):
-    # Browsers can't set headers on WebSocket; pass ?user=... (swap for a signed token).
-    await VoiceSession(ws, owner=user).run()
+async def voice(ws: WebSocket):
+    session = require_ws_session(ws)
+    if session is None:
+        await ws.close(code=1008)
+        return
+    await VoiceSession(ws, owner=session.username).run()

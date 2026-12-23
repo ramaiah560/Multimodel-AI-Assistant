@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Approval History · Multimodal Assistant</title>
+<style>
+  :root { --bg:#fbfaf7; --side:#f1efe8; --card:#fff; --line:#dedacd; --text:#23261f; --muted:#676b5e;
+          --accent:#1f6b4f; --on-accent:#fff; --warn-bg:#fff4dc; --warn-line:#dba63a; --bad:#a8321f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#171915; --side:#1f221c; --card:#262a22; --line:#3a3f34; --text:#eceee6; --muted:#a4a998;
+            --accent:#6cc39f; --on-accent:#10231b; --warn-bg:#352b14; --warn-line:#a67c26; --bad:#f08d78; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px;
+           padding:14px 20px; border-bottom:1px solid var(--line); background:var(--side); }
+  header h1 { margin:0; font-size:19px; }
+  .nav { display:flex; flex-wrap:wrap; gap:12px; align-items:center; font-size:14px; }
+  .nav a { color:var(--accent); }
+  button { font:inherit; color:inherit; cursor:pointer; border:1px solid var(--line); background:var(--card);
+           border-radius:8px; padding:6px 12px; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  .primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); font-weight:600; }
+  main { width:min(980px,calc(100% - 32px)); margin:20px auto 40px; display:flex; flex-direction:column; gap:14px; }
+  .filters { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .filters button.on { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; display:flex; flex-direction:column; gap:8px; }
+  .card.pending { background:var(--warn-bg); border-color:var(--warn-line); }
+  .card.needs_checking { border-color:var(--bad); background:var(--warn-bg); }
+  .top { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; align-items:center; }
+  .badge { font-size:12px; padding:2px 9px; border-radius:999px; border:1px solid var(--line); background:var(--side); }
+  .badge.completed { border-color:var(--accent); color:var(--accent); }
+  .badge.needs_checking, .badge.failed { border-color:var(--bad); color:var(--bad); }
+  .badge.pending { border-color:var(--warn-line); }
+  .meta { color:var(--muted); font-size:13px; display:flex; flex-wrap:wrap; gap:12px; }
+  pre { margin:0; padding:8px 10px; border-radius:8px; background:var(--side); font-size:13px; overflow:auto; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .err { color:var(--bad); font-size:13px; }
+  .auth-wrap { position:fixed; inset:0; background:var(--bg); display:flex; align-items:center; justify-content:center; padding:16px; z-index:10; }
+  .auth-card { width:min(400px,100%); background:var(--card); border:1px solid var(--line); border-radius:16px; padding:24px; display:flex; flex-direction:column; gap:12px; }
+  .auth-card label { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--muted); }
+  .auth-card input { font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:9px 12px; }
+  .hidden { display:none !important; }
+  .empty { color:var(--muted); padding:24px 0; text-align:center; }
+  .metrics { font-size:13px; color:var(--muted); background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; display:flex; flex-wrap:wrap; gap:14px; }
+</style>
+</head>
+<body>
+<div id="auth" class="auth-wrap hidden">
+  <form id="authForm" class="auth-card" novalidate>
+    <h1 id="authTitle" style="margin:0;font-size:22px;">Sign in</h1>
+    <p style="margin:0;color:var(--muted);font-size:14px;">Sign in to inspect and decide your approval history.</p>
+    <label>Username <input id="authUser" autocomplete="username" required minlength="2" maxlength="64" /></label>
+    <label>Password <input id="authPass" type="password" autocomplete="current-password" required minlength="8" maxlength="1024" /></label>
+    <div id="authErr" class="err" role="alert"></div>
+    <button id="authSubmit" class="primary" type="submit">Sign in</button>
+    <button id="authSwitch" type="button">Create an account</button>
+  </form>
+</div>
+<header>
+  <h1>Approval history</h1>
+  <div class="nav">
+    <a href="/">Chat</a>
+    <a href="/library.html">Library &amp; voice</a>
+    <span style="color:var(--muted)">Signed in as <strong id="whoami" style="color:var(--text)"></strong></span>
+    <button id="refresh" type="button">Refresh</button>
+    <button id="logout" type="button">Sign out</button>
+  </div>
+</header>
+<main>
+  <div id="metrics" class="metrics">Loading usage metrics…</div>
+  <div class="filters" id="filters">
+    <button type="button" data-f="all" class="on">All</button>
+    <button type="button" data-f="pending">Pending</button>
+    <button type="button" data-f="needs_checking">Needs checking</button>
+    <button type="button" data-f="completed">Completed</button>
+    <button type="button" data-f="other">Rejected / Failed / Expired</button>
+  </div>
+  <div id="list"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let csrfToken = "", authMode = "login", filter = "all", items = [];
+const LABELS = {
+  pending: "Pending",
+  executing: "Executing",
+  completed: "Approved and done",
+  rejected: "Rejected",
+  expired: "Expired",
+  failed: "Failed",
+  needs_checking: "Needs checking",
+};
+function readCookie(name) {
+  const m = document.cookie.match(new RegExp("(?:^|; )" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "=([^;]*)"));
+  return m ? decodeURIComponent(m[1]) : "";
+}
+const csrfHeaders = (method = "GET") =>
+  ["POST", "PUT", "PATCH", "DELETE"].includes(method.toUpperCase())
+    ? { "X-CSRF-Token": csrfToken || readCookie("mm_csrf") }
+    : {};
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+function setAuthMode(mode) {
+  authMode = mode;
+  $("authTitle").textContent = mode === "login" ? "Sign in" : "Create account";
+  $("authSubmit").textContent = mode === "login" ? "Sign in" : "Create account";
+  $("authSwitch").textContent = mode === "login" ? "Create an account" : "Back to sign in";
+  $("authErr").textContent = "";
+}
+function showAuth(msg = "") {
+  csrfToken = ""; items = []; $("whoami").textContent = ""; $("list").replaceChildren();
+  $("authErr").textContent = msg; $("auth").classList.remove("hidden"); $("authUser").focus();
+}
+async function api(path, opts = {}) {
+  const method = (opts.method || "GET").toUpperCase();
+  const r = await fetch(path, {
+    ...opts, method, credentials: "same-origin",
+    headers: { ...csrfHeaders(method), ...(opts.headers || {}) },
+  });
+  if (r.status === 401 && !path.startsWith("/v1/auth/")) {
+    showAuth("Please sign in to continue.");
+    throw new Error("authentication required");
+  }
+  if (!r.ok) {
+    const d = await r.json().catch(() => ({}));
+    throw new Error(typeof d.detail === "string" ? d.detail : `Request failed (${r.status})`);
+  }
+  return r.status === 204 ? null : r.json();
+}
+function render() {
+  const list = $("list");
+  list.replaceChildren();
+  const shown = items.filter((a) => {
+    if (filter === "all") return true;
+    if (filter === "other") return ["rejected", "failed", "expired"].includes(a.status);
+    return a.status === filter;
+  });
+  if (!shown.length) {
+    list.append(el("div", "empty", "No approvals match this filter."));
+    return;
+  }
+  for (const a of shown) {
+    const card = el("div", `card ${a.status}`);
+    const top = el("div", "top");
+    top.append(el("strong", "", a.summary), el("span", `badge ${a.status}`, LABELS[a.status] || a.status));
+    card.append(top);
+    const meta = el("div", "meta");
+    meta.append(
+      el("span", "", `Origin: ${a.origin}`),
+      el("span", "", `Tool: ${a.server === "local" ? "" : a.server + ":"}${a.tool}`),
+      el("span", "", `Created: ${a.created_at ? new Date(a.created_at).toLocaleString() : "-"}`),
+    );
+    if (a.decided_at) meta.append(el("span", "", `Decided: ${new Date(a.decided_at).toLocaleString()}`));
+    card.append(meta);
+    card.append(el("pre", "", JSON.stringify(a.args, null, 2)));
+    if (a.result) card.append(el("div", a.status === "needs_checking" ? "err" : "", a.result));
+    if (a.status === "pending") {
+      const row = el("div", "row"), yes = el("button", "primary", "Approve"), no = el("button", "", "Reject"), err = el("div", "err");
+      const act = async (decision) => {
+        yes.disabled = no.disabled = true; err.textContent = "";
+        try {
+          await api(`/v1/approvals/${a.id}`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ decision }),
+          });
+          await load();
+        } catch (e) {
+          err.textContent = e.message;
+          yes.disabled = no.disabled = false;
+        }
+      };
+      yes.onclick = () => act("approve"); no.onclick = () => act("reject");
+      row.append(yes, no, err); card.append(row);
+    }
+    list.append(card);
+  }
+}
+async function load() {
+  items = await api("/v1/approvals/history?limit=200");
+  render();
+  try {
+    const m = await api("/v1/metrics");
+    const lat = m.p50_latency_ms != null ? `p50 ${m.p50_latency_ms} ms · p95 ${m.p95_latency_ms} ms` : "no LLM calls yet";
+    $("metrics").textContent = `LLM calls: ${m.calls} (${m.errors} errors) · Tokens: ${m.input_tokens} in / ${m.output_tokens} out · Latency: ${lat}`;
+  } catch {
+    $("metrics").textContent = "Metrics unavailable.";
+  }
+}
+function enterApp(session) {
+  csrfToken = session.csrf_token || readCookie("mm_csrf");
+  $("whoami").textContent = session.username;
+  $("auth").classList.add("hidden");
+  $("authPass").value = "";
+  load().catch(() => {});
+}
+$("filters").querySelectorAll("button").forEach((b) => {
+  b.onclick = () => {
+    filter = b.dataset.f;
+    $("filters").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    render();
+  };
+});
+$("refresh").onclick = () => load().catch(() => {});
+$("authSwitch").onclick = () => setAuthMode(authMode === "login" ? "register" : "login");
+$("authForm").onsubmit = async (e) => {
+  e.preventDefault();
+  $("authSubmit").disabled = true; $("authErr").textContent = "";
+  try {
+    const path = authMode === "login" ? "/v1/auth/login" : "/v1/auth/register";
+    const s = await api(path, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: $("authUser").value.trim(), password: $("authPass").value }),
+    });
+    enterApp(s);
+  } catch (err) { $("authErr").textContent = err.message; }
+  finally { $("authSubmit").disabled = false; }
+};
+$("logout").onclick = async () => {
+  try { await api("/v1/auth/logout", { method: "POST" }); } catch {}
+  showAuth();
+};
+(async () => {
+  setAuthMode("login");
+  try { enterApp(await api("/v1/auth/me")); }
+  catch { showAuth(); }
+})();
+</script>
+</body>
+</html>

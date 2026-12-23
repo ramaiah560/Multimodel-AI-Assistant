@@ -13,8 +13,8 @@ from dataclasses import dataclass, field
 
 from app.config import get_settings
 from app.core import images
-from app.embeddings.models import get_clip_embedder, get_text_embedder
 from app.core.hits import Hit
+from app.embeddings.models import get_clip_embedder, get_text_embedder
 from app.index.qdrant_store import get_vector_store
 from app.retrieval.fusion import rrf
 

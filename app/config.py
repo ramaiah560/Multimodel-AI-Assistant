@@ -92,6 +92,33 @@ class Settings(BaseSettings):
     top_k_images: int = 3          # actual images sent to the LLM (1-3)
     retrieval_candidates: int = 30
 
+    # --- agent: MCP, A2A, human approval -----------------------------------
+    public_base_url: str = "http://localhost:8000"  # published in the A2A agent card
+    # "token:user,token2:user2". Empty = /mcp and /a2a are switched off.
+    agent_tokens: str = ""
+    # JSON list of outside MCP servers the chatbot may use, for example
+    # [{"name":"docs","url":"https://host/mcp","token":"...","allow_tools":["search"]}]
+    # Tools not in allow_tools need a person's approval on every call.
+    mcp_servers: str = "[]"
+    mcp_owner: str = "demo"        # user for `python -m app.mcp_server` (stdio)
+    agent_max_steps: int = 4
+    approval_ttl_s: int = 3600
+
+    # --- authentication / sessions -----------------------------------------
+    session_ttl_s: int = 3600
+    session_cookie_name: str = "mm_session"
+    csrf_cookie_name: str = "mm_csrf"
+    cookie_secure: bool | None = None  # None => Secure when HTTPS (request scheme or public_base_url)
+    login_rate_limit_max: int = 5
+    login_rate_limit_ip_max: int = 20
+    login_rate_limit_window_s: int = 60
+    register_rate_limit_max: int = 10
+
+    # --- reliability / limits / logging ------------------------------------
+    max_json_body_bytes: int = 262_144  # 256 KB cap for JSON/agent endpoints
+    rate_limit_rpm: int = 120           # per-IP cap for /v1/*, /mcp, /a2a
+    log_level: str = "INFO"
+
 
 @lru_cache
 def get_settings() -> Settings:

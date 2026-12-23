@@ -1,0 +1,35 @@
+{"id": "t01", "modality": "text", "question": "What is the current production release version of Aurora?", "answer": "4.2.1", "sources": ["aurora_handbook.txt"]}
+{"id": "t02", "modality": "text", "question": "When did Aurora version 4.2.1 ship?", "answer": "September 12, 2026", "sources": ["aurora_handbook.txt"]}
+{"id": "t03", "modality": "text", "question": "Who is the on-call SRE escalation lead for Aurora?", "answer": "Maya Nair", "sources": ["aurora_handbook.txt"]}
+{"id": "t04", "modality": "text", "question": "How many days are audit logs kept in hot storage?", "answer": "90 days", "sources": ["aurora_handbook.txt"]}
+{"id": "t05", "modality": "text", "question": "Which AWS region is Aurora's primary backup region?", "answer": "us-west-2 (Oregon)", "sources": ["aurora_handbook.txt"]}
+{"id": "t06", "modality": "text", "question": "What encryption algorithm protects Aurora customer data at rest?", "answer": "AES-256-GCM", "sources": ["aurora_handbook.txt"]}
+{"id": "t07", "modality": "text", "question": "What is the public API uptime SLA target?", "answer": "99.95%", "sources": ["aurora_handbook.txt"]}
+{"id": "tb01", "modality": "table", "question": "In Table 1, what was North America's Q2 revenue in thousands of dollars?", "answer": "510", "sources": ["aurora_metrics.pdf#p2"]}
+{"id": "tb02", "modality": "table", "question": "In Table 1, what was Europe's Q1 revenue in thousands of dollars?", "answer": "310", "sources": ["aurora_metrics.pdf#p2"]}
+{"id": "tb03", "modality": "table", "question": "In Table 1, what is the p95 latency in ms for Asia Pacific?", "answer": "192", "sources": ["aurora_metrics.pdf#p2"]}
+{"id": "tb04", "modality": "table", "question": "In Table 1, what is the error rate percentage for Latin America?", "answer": "1.5%", "sources": ["aurora_metrics.pdf#p2"]}
+{"id": "tb05", "modality": "table", "question": "In Table 1, what was Europe's Q2 revenue in thousands of dollars?", "answer": "385", "sources": ["aurora_metrics.pdf#p2"]}
+{"id": "tb06", "modality": "table", "question": "In Table 1, which region had the lowest p95 latency?", "answer": "North America", "sources": ["aurora_metrics.pdf#p2"]}
+{"id": "tb07", "modality": "table", "question": "In Table 1, what is the combined Q2 revenue of North America and Europe in thousands of dollars?", "answer": "895", "sources": ["aurora_metrics.pdf#p2"]}
+{"id": "c01", "modality": "chart", "question": "In Chart 1, how many monthly active users (in thousands) were there in January?", "answer": "18", "sources": ["aurora_metrics.pdf#p3"]}
+{"id": "c02", "modality": "chart", "question": "In Chart 1, how many monthly active users (in thousands) were there in March?", "answer": "29", "sources": ["aurora_metrics.pdf#p3"]}
+{"id": "c03", "modality": "chart", "question": "In Chart 1, how many monthly active users (in thousands) were there in June?", "answer": "52", "sources": ["aurora_metrics.pdf#p3"]}
+{"id": "c04", "modality": "chart", "question": "In Chart 1, which month had the highest active users?", "answer": "June", "sources": ["aurora_metrics.pdf#p3"]}
+{"id": "c05", "modality": "chart", "question": "In Chart 1, what was the increase in monthly active users (in thousands) from May to June?", "answer": "11", "sources": ["aurora_metrics.pdf#p3"]}
+{"id": "c06", "modality": "chart", "question": "In Chart 1, how many monthly active users (in thousands) were there in April?", "answer": "34", "sources": ["aurora_metrics.pdf#p3"]}
+{"id": "c07", "modality": "chart", "question": "In Chart 1, what was the overall trend in monthly active users from January to June?", "answer": "It increased steadily every month from 18k to 52k", "sources": ["aurora_metrics.pdf#p3"]}
+{"id": "i01", "modality": "image", "question": "On the Aurora Auth Flow whiteboard, what formula is written for retry_delay?", "answer": "retry_delay = 2^attempt seconds", "sources": ["whiteboard_arch.png"]}
+{"id": "i02", "modality": "image", "question": "On the Aurora Auth Flow whiteboard, what color is the FastAPI API box?", "answer": "Green", "sources": ["whiteboard_arch.png"]}
+{"id": "i03", "modality": "image", "question": "On the Aurora Auth Flow whiteboard, what TTL value is listed?", "answer": "3600", "sources": ["whiteboard_arch.png"]}
+{"id": "i04", "modality": "image", "question": "Which uploaded whiteboard image matches this cropped box?", "image": "eval/assets/benchmark/query_api_crop.png", "answer": "The FastAPI API box from the Aurora Auth Flow whiteboard", "sources": ["whiteboard_arch.png"]}
+{"id": "i05", "modality": "image", "question": "On the Northstar Office Supply receipt, what is the price of the USB-C Hub?", "answer": "48", "sources": ["campus_receipt.png"]}
+{"id": "i06", "modality": "image", "question": "On the Northstar Office Supply receipt, what is the total amount including tax?", "answer": "121", "sources": ["campus_receipt.png"]}
+{"id": "i07", "modality": "image", "question": "On the Northstar Office Supply receipt, what is the receipt number?", "answer": "NS-4082", "sources": ["campus_receipt.png"]}
+{"id": "a01", "modality": "audio", "question": "In the sprint briefing audio, when is the beta release freeze scheduled?", "answer": "Friday, October 23", "sources": ["sprint_briefing.mp3"]}
+{"id": "a02", "modality": "audio", "question": "In the sprint briefing audio, what is the approved hardware testing budget in dollars?", "answer": "18000", "sources": ["sprint_briefing.mp3"]}
+{"id": "a03", "modality": "audio", "question": "In the sprint briefing audio, who will lead the load-testing track?", "answer": "Rahul", "sources": ["sprint_briefing.mp3"]}
+{"id": "a04", "modality": "audio", "question": "In the sprint briefing audio, which team keeps database failover validation?", "answer": "The platform team", "sources": ["sprint_briefing.mp3"]}
+{"id": "a05", "modality": "audio", "question": "In the sprint briefing audio, what time is the retro meeting on Monday?", "answer": "2:30 PM", "sources": ["sprint_briefing.mp3"]}
+{"id": "a06", "modality": "audio", "question": "In the sprint briefing audio, which room is the Monday retro meeting in?", "answer": "Room 3B", "sources": ["sprint_briefing.mp3"]}
+{"id": "a07", "modality": "audio", "audio_question": "eval/assets/benchmark/spoken_q_a07.mp3", "answer": "450", "sources": ["sprint_briefing.mp3"]}

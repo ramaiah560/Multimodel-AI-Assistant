@@ -125,7 +125,7 @@ async def iterate_in_thread(iterable: Iterable[T], maxsize: int = 64) -> AsyncIt
             for item in iterable:
                 put(item)
             put(_DONE)
-        except BaseException as e:  # forwarded to the consumer
+        except BaseException as e:  # noqa: BLE001 - forwarded to the consumer
             put(_Err(e))
 
     fut = loop.run_in_executor(None, worker)

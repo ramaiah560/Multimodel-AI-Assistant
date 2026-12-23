@@ -1,7 +1,15 @@
 import math
 
-from eval.metrics import (accuracy_by, cer, corpus_wer, latency_summary, numeric_match,
-                          parse_markdown_table, table_scores, wer)
+from eval.metrics import (
+    accuracy_by,
+    cer,
+    corpus_wer,
+    latency_summary,
+    numeric_match,
+    parse_markdown_table,
+    table_scores,
+    wer,
+)
 
 
 def test_wer_and_cer():

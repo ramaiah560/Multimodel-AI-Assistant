@@ -14,7 +14,7 @@ def test_rrf_weights():
 
 
 def _hit(**kw):
-    base = dict(chunk_id="c", source_id="s", filename="lecture.pdf", kind="text", text="t", score=1.0)
+    base = {"chunk_id": "c", "source_id": "s", "filename": "lecture.pdf", "kind": "text", "text": "t", "score": 1.0}
     return Hit(**(base | kw))
 
 

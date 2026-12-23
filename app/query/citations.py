@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-from app.core.schemas import Citation, ChunkKind
 from app.core.hits import Hit
+from app.core.schemas import ChunkKind, Citation
 
 _GROUP = re.compile(r"\[((?:[SI]\d+)(?:\s*,\s*[SI]\d+)*)\]")
 
@@ -14,7 +14,7 @@ _GROUP = re.compile(r"\[((?:[SI]\d+)(?:\s*,\s*[SI]\d+)*)\]")
 def format_ts(seconds: float | None) -> str | None:
     if seconds is None:
         return None
-    s = int(round(seconds))
+    s = round(seconds)
     h, rem = divmod(s, 3600)
     m, sec = divmod(rem, 60)
     return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
