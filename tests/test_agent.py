@@ -120,6 +120,16 @@ def test_parse_decision_handles_messy_output():
     assert parse_decision('{"action":"explode"}') is None
 
 
+def test_prompts_guide_delete_routing_and_button_approval():
+    from app.agent.prompts import CHAT_SYSTEM, PLANNER_SYSTEM
+
+    assert "permanently remove" in PLANNER_SYSTEM.lower()
+    assert "list_sources" in PLANNER_SYSTEM and "delete_source" in PLANNER_SYSTEM
+    assert "never route a file-removal request to `documents`" in PLANNER_SYSTEM.lower()
+    assert "approve** button" in CHAT_SYSTEM.lower()
+    assert "typed message is not" in CHAT_SYSTEM.lower()
+
+
 def test_chat_remembers_and_cites(env):
     first = chat(env, "My name is Ramaiah")
     cid = first[0]["conversation_id"]

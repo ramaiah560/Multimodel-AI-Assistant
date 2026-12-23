@@ -231,4 +231,106 @@ class SlidingWindowLimiter:
             self._hits.clear()
 
 
-rate_limiter = SlidingWindowLimiter()
+class RedisSlidingWindowLimiter:
+    """Shared Redis sliding-window rate limiter for multi-replica deployments."""
+
+    _CHECK_AND_RECORD_LUA = """
+    local key = KEYS[1]
+    local now = tonumber(ARGV[1])
+    local window_s = tonumber(ARGV[2])
+    local max_hits = tonumber(ARGV[3])
+    local member = ARGV[4]
+    redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window_s)
+    local count = redis.call('ZCARD', key)
+    if count >= max_hits then
+        local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+        if #oldest >= 2 then
+            local wait = math.ceil(window_s - (now - tonumber(oldest[2])))
+            if wait < 1 then wait = 1 end
+            return wait
+        end
+        return 1
+    end
+    redis.call('ZADD', key, now, member)
+    redis.call('EXPIRE', key, math.ceil(window_s) + 1)
+    return 0
+    """
+
+    def __init__(self, redis_client=None, prefix: str = "mm:rl:") -> None:
+        self._client = redis_client
+        self._prefix = prefix
+
+    def _redis(self):
+        if self._client is None:
+            import redis
+
+            self._client = redis.Redis.from_url(get_settings().redis_url, decode_responses=True)
+        return self._client
+
+    def _key(self, key: str) -> str:
+        return f"{self._prefix}{key}"
+
+    def retry_after(self, key: str, max_hits: int, window_s: int) -> int:
+        r = self._redis()
+        rkey = self._key(key)
+        now = time.time()
+        r.zremrangebyscore(rkey, "-inf", now - window_s)
+        if r.zcard(rkey) < max_hits:
+            return 0
+        oldest = r.zrange(rkey, 0, 0, withscores=True)
+        if not oldest:
+            return 1
+        return max(1, math.ceil(window_s - (now - float(oldest[0][1]))))
+
+    def record(self, key: str, window_s: int) -> None:
+        r = self._redis()
+        rkey = self._key(key)
+        now = time.time()
+        r.zremrangebyscore(rkey, "-inf", now - window_s)
+        r.zadd(rkey, {f"{now}:{secrets.token_hex(6)}": now})
+        r.expire(rkey, math.ceil(window_s) + 1)
+
+    def check_and_record(self, key: str, max_hits: int, window_s: int) -> int:
+        r = self._redis()
+        now = time.time()
+        member = f"{now}:{secrets.token_hex(6)}"
+        return int(r.eval(self._CHECK_AND_RECORD_LUA, 1, self._key(key), now, window_s, max_hits, member))
+
+    def clear(self, key: str) -> None:
+        self._redis().delete(self._key(key))
+
+    def reset(self) -> None:
+        r = self._redis()
+        for k in list(r.scan_iter(match=f"{self._prefix}*")):
+            r.delete(k)
+
+
+class ConfiguredLimiter:
+    """Uses in-memory limiter by default (no-Docker dev) or Redis when RATE_LIMIT_BACKEND=redis."""
+
+    def __init__(self, prefix: str) -> None:
+        self._memory = SlidingWindowLimiter()
+        self._redis = RedisSlidingWindowLimiter(prefix=prefix)
+
+    def _active(self):
+        return self._redis if get_settings().rate_limit_backend.lower() == "redis" else self._memory
+
+    def retry_after(self, key: str, max_hits: int, window_s: int) -> int:
+        return self._active().retry_after(key, max_hits, window_s)
+
+    def record(self, key: str, window_s: int) -> None:
+        self._active().record(key, window_s)
+
+    def check_and_record(self, key: str, max_hits: int, window_s: int) -> int:
+        return self._active().check_and_record(key, max_hits, window_s)
+
+    def clear(self, key: str) -> None:
+        self._active().clear(key)
+
+    def reset(self) -> None:
+        self._memory.reset()
+        if get_settings().rate_limit_backend.lower() == "redis":
+            self._redis.reset()
+
+
+rate_limiter = ConfiguredLimiter(prefix="mm:rl:auth:")

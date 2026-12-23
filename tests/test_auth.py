@@ -177,6 +177,63 @@ def test_sliding_window_limiter_check_and_record_retry_after(monkeypatch):
     assert limiter.check_and_record("ip:1", max_hits=2, window_s=60) == 0
 
 
+def test_redis_sliding_window_limiter_and_backend_switch(monkeypatch):
+    class _FakeRedis:
+        def __init__(self):
+            self.sets: dict[str, list[tuple[str, float]]] = {}
+
+        def zremrangebyscore(self, key, min_score, max_score):
+            self.sets[key] = [(m, s) for m, s in self.sets.get(key, []) if s > float(max_score)]
+
+        def zcard(self, key):
+            return len(self.sets.get(key, []))
+
+        def zrange(self, key, start, end, withscores=False):
+            items = sorted(self.sets.get(key, []), key=lambda x: x[1])[start:end + 1]
+            return items if withscores else [m for m, _ in items]
+
+        def zadd(self, key, mapping):
+            items = self.sets.setdefault(key, [])
+            for m, s in mapping.items():
+                items.append((m, float(s)))
+
+        def expire(self, key, ttl):
+            return True
+
+        def delete(self, key):
+            self.sets.pop(key, None)
+
+        def eval(self, script, numkeys, key, now, window_s, max_hits, member):
+            self.zremrangebyscore(key, "-inf", float(now) - float(window_s))
+            if self.zcard(key) >= int(max_hits):
+                oldest = self.zrange(key, 0, 0, withscores=True)
+                import math
+                return max(1, math.ceil(float(window_s) - (float(now) - oldest[0][1])))
+            self.zadd(key, {member: float(now)})
+            return 0
+
+    clock = [2000.0]
+    monkeypatch.setattr(auth.time, "time", lambda: clock[0])
+    fake = _FakeRedis()
+    rlim = auth.RedisSlidingWindowLimiter(redis_client=fake, prefix="t:")
+    assert rlim.check_and_record("ip:a", max_hits=2, window_s=60) == 0
+    clock[0] = 2010.0
+    assert rlim.check_and_record("ip:a", max_hits=2, window_s=60) == 0
+    clock[0] = 2025.0
+    assert rlim.check_and_record("ip:a", max_hits=2, window_s=60) == 35
+    assert rlim.retry_after("ip:a", max_hits=2, window_s=60) == 35
+    rlim.clear("ip:a")
+    assert rlim.retry_after("ip:a", max_hits=2, window_s=60) == 0
+
+    monkeypatch.setenv("RATE_LIMIT_BACKEND", "redis")
+    get_settings.cache_clear()
+    try:
+        cfg = auth.ConfiguredLimiter(prefix="t:")
+        assert cfg._active() is cfg._redis
+    finally:
+        get_settings.cache_clear()
+
+
 def test_agent_token_never_authenticates_rest_or_approvals(client):
     alice = _register(client, "alice", PW_A)
     with session_scope() as db:

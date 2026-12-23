@@ -117,6 +117,7 @@ class Settings(BaseSettings):
     # --- reliability / limits / logging ------------------------------------
     max_json_body_bytes: int = 262_144  # 256 KB cap for JSON/agent endpoints
     rate_limit_rpm: int = 120           # per-IP cap for /v1/*, /mcp, /a2a
+    rate_limit_backend: str = "memory"  # "memory" | "redis" (use redis for multi-replica prod)
     log_level: str = "INFO"
 
 

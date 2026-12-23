@@ -13,7 +13,7 @@ from sqlalchemy import select
 from starlette.responses import JSONResponse
 
 from app.config import get_settings
-from app.services.auth import SlidingWindowLimiter
+from app.services.auth import ConfiguredLimiter
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ _SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _RESERVED_ATTRS = frozenset(logging.makeLogRecord({}).__dict__.keys())
 _CONFIGURED = False
 
-request_limiter = SlidingWindowLimiter()
+request_limiter = ConfiguredLimiter(prefix="mm:rl:req:")
 
 
 class JsonFormatter(logging.Formatter):
