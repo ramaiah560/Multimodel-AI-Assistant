@@ -24,7 +24,7 @@ jobs:
 
       - name: Run pytest
         env:
-          DATABASE_URL: sqlite:///:memory:
+          DATABASE_URL: "sqlite:///:memory:"
           S3_ENDPOINT: local
           QDRANT_URL: ":memory:"
           INGEST_INLINE: "true"
